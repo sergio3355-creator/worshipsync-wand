@@ -106,13 +106,10 @@
     return m;
   }
 
-  // Baut eine Ebene: Zeilen abwechselnd erste / zweite Sprache, Größe passend zur Wand.
-  function build(el, t1, t2) {
-    var a = lines(t1), b = lines(t2);
-    var w = window.innerWidth, h = window.innerHeight;
-    var two = a.length > 0 && b.length > 0;
-    var rows = Math.max(a.length, b.length);
-    var gaps = two ? rows - 1 : 0;
+  var slides = [];   // alle Folien des Liedes [[t1, t2], …], kommt als "sl"
+  // Größte Schrift, mit der diese Folie auf den Bildschirm passt.
+  function fit(w, h, a, b) {
+    var gaps = a.length > 0 && b.length > 0 ? Math.max(a.length, b.length) - 1 : 0;
     var size = h * 0.085;
     var units = a.length * SPACING + b.length * RATIO2 * SPACING + gaps * PAIR_GAP;
     if (units * size > h * 0.86) size = h * 0.86 / units;
@@ -121,6 +118,18 @@
     if (w1 > maxW) size *= maxW / w1;
     var w2 = widest(b, "italic " + (size * RATIO2) + "px " + FONT2);
     if (w2 > maxW) size *= maxW / w2;
+    return size;
+  }
+
+  // Baut eine Ebene: Zeilen abwechselnd erste / zweite Sprache, Größe passend zur Wand.
+  function build(el, t1, t2) {
+    var a = lines(t1), b = lines(t2);
+    var w = window.innerWidth, h = window.innerHeight;
+    var two = a.length > 0 && b.length > 0;
+    var rows = Math.max(a.length, b.length);
+    // Im ganzen Lied gleich große Schrift: der längste Teil bestimmt sie
+    var size = fit(w, h, a, b);
+    for (var i = 0; i < slides.length; i++) size = Math.min(size, fit(w, h, lines(slides[i][0]), lines(slides[i][1])));
 
     el.innerHTML = "";
     for (var r = 0; r < rows; r++) {
@@ -345,6 +354,7 @@
     }
   }
 
+  var slidesKey = "[]";
   function handle(data) {
     if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { return; } }
     if (data && data.bg) { handleBg(data); return; }
@@ -353,6 +363,9 @@
     if (typeof data.vs === "number" && data.vs !== window.vigStr) { window.vigStr = Math.max(0, Math.min(10, data.vs)); drawVignette(); }
     if (typeof data.vg === "number" && data.vg !== window.vigLevel) { window.vigLevel = Math.max(0, Math.min(10, data.vg)); drawVignette(); }
     if (typeof data.br === "number") setLook(data.br, data.ct || 0, data.sa || 0);
+    // Folien des Liedes: neue Größe gilt ab der nächsten Folie; bei gleichem Text (Lied bearbeitet) sofort
+    var key = JSON.stringify(data.sl || []), same = visible && data.t1 === shown[0] && (data.t2 || "") === shown[1];
+    if (key !== slidesKey && (data.t1 || data.t2)) { slidesKey = key; slides = data.sl || []; if (same) rebuild(); }
     if (data.f && setFont(data.f) && visible && data.t1 === shown[0] && (data.t2 || "") === shown[1]) rebuild();
     show(data.t1, data.t2);
     var cr = document.getElementById("credit");
