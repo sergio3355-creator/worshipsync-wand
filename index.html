@@ -27,17 +27,17 @@
   /* Vignette über eigenen Bildern/Videos (der Standard-Hintergrund rechnet sie im Shader) */
   #vig { position: fixed; inset: 0; width: 100%; height: 100%; }
   .layer { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-           padding: 0 5vw; box-sizing: border-box; opacity: 0; transition: opacity .6s ease; text-align: center;
+           padding: 0 3vw; box-sizing: border-box; opacity: 0; transition: opacity .6s ease; text-align: center;
            font-family: "Roboto", "Noto Sans", Arial, sans-serif; }
   .layer.on { opacity: 1; }
-  .l1 { color: #fff; font-weight: 700; line-height: 1.22; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); }
+  .l1 { white-space: pre; color: #fff; font-weight: 700; line-height: 1.22; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); }
   .ref { color: rgba(255,255,255,.7); font-weight: 600; letter-spacing: .02em; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); }
   .p1 { color: #fff; font-weight: 600; line-height: 1.3; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); max-width: 88vw; }
   .ref2 { color: rgba(255,216,102,.75); }
   .p2 { color: #ffd866; font-style: italic; line-height: 1.3; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); max-width: 88vw; }
   /* Bibeltext: breite, weiche Schattenwolke – liest sich auch auf hellen Bildstellen */
   .ref, .p1, .p2 { text-shadow: 0 0 1.2vh rgba(0,0,0,.95), 0 0 3vh rgba(0,0,0,.85), 0 0 6vh rgba(0,0,0,.6), 0 .3vh .8vh rgba(0,0,0,.9); }
-  .l2 { color: #ffd866; font-style: italic; line-height: 1.22; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); }
+  .l2 { white-space: pre; color: #ffd866; font-style: italic; line-height: 1.22; text-shadow: 0 .3vh .8vh rgba(0,0,0,.8); }
   #credit { position: fixed; left: 0; right: 0; bottom: 3vh; text-align: center; color: rgba(255,255,255,.8); font: italic 400 2.6vh "Roboto", Arial, sans-serif;
             text-shadow: 0 .2vh .6vh rgba(0,0,0,.8); opacity: 0; transition: opacity .6s ease; padding: 0 4vw; }
   #credit.on { opacity: 1; }
@@ -99,26 +99,59 @@
 
   function lines(t) { return t ? String(t).split("\n") : []; }
 
-  function widest(arr, font) {
-    measure.font = font;
-    var m = 0;
-    for (var i = 0; i < arr.length; i++) m = Math.max(m, measure.measureText(arr[i]).width);
-    return m;
-  }
+  // Breite einer Zeile bei Schriftgröße 1 (erste / zweite Sprache)
+  function width1(t) { measure.font = "700 100px " + FONT1; return measure.measureText(t).width / 100; }
+  function width2(t) { measure.font = "italic 100px " + FONT2; return measure.measureText(t).width / 100; }
 
   var slides = [];   // alle Folien des Liedes [[t1, t2], …], kommt als "sl"
-  // Größte Schrift, mit der diese Folie auf den Bildschirm passt.
+  // ---------- Schriftgröße: gleiche Rechnung wie OutputView.java ----------
+  var WIDE = 0.90, HIGH = 0.86, BIGGEST = 0.085, WRAP_GAIN = 1.08;
+  function gapsOf(a, b) { return a.length > 0 && b.length > 0 ? Math.max(a.length, b.length) - 1 : 0; }
+  // Größte Schrift, mit der diese Folie ohne Umbruch auf den Bildschirm passt.
   function fit(w, h, a, b) {
-    var gaps = a.length > 0 && b.length > 0 ? Math.max(a.length, b.length) - 1 : 0;
-    var size = h * 0.085;
-    var units = a.length * SPACING + b.length * RATIO2 * SPACING + gaps * PAIR_GAP;
-    if (units * size > h * 0.86) size = h * 0.86 / units;
-    var maxW = w * 0.80;   // Text bleibt innerhalb des weichen Randes
-    var w1 = widest(a, "700 " + size + "px " + FONT1);
-    if (w1 > maxW) size *= maxW / w1;
-    var w2 = widest(b, "italic " + (size * RATIO2) + "px " + FONT2);
-    if (w2 > maxW) size *= maxW / w2;
+    var size = h * BIGGEST, i;
+    var units = a.length * SPACING + b.length * RATIO2 * SPACING + gapsOf(a, b) * PAIR_GAP;
+    if (units * size > h * HIGH) size = h * HIGH / units;
+    for (i = 0; i < a.length; i++) size = Math.min(size, w * WIDE / Math.max(.01, width1(a[i])));
+    for (i = 0; i < b.length; i++) size = Math.min(size, w * WIDE / Math.max(.01, width2(b[i]) * RATIO2));
     return size;
+  }
+  // Zeile an der Stelle teilen, an der beide Hälften möglichst gleich lang sind; gern nach einem Satzzeichen.
+  function split(t, wf) {
+    var best = [t], bestW = Infinity;
+    for (var i = t.indexOf(" "); i > 0; i = t.indexOf(" ", i + 1)) {
+      var l = t.substring(0, i).trim(), r = t.substring(i + 1).trim();
+      if (!l || !r) continue;
+      var m = Math.max(wf(l), wf(r));
+      if (",.;:!?–-".indexOf(l.charAt(l.length - 1)) >= 0) m *= 0.85;
+      if (m < bestW) { bestW = m; best = [l, r]; }
+    }
+    return best;
+  }
+  function wrap(t, size, max, wf) { return wf(t) * size <= max * 1.001 ? t : split(t, wf).join("\n"); }
+  function fitsWrapped(w, h, a, b, size) {
+    var units = gapsOf(a, b) * PAIR_GAP;
+    for (var k = 0; k < 2; k++) {
+      var f = k ? RATIO2 : 1, wf = k ? width2 : width1, arr = k ? b : a;
+      for (var i = 0; i < arr.length; i++) {
+        units += f * SPACING;
+        if (wf(arr[i]) * size * f <= w * WIDE) continue;
+        units += f * SPACING;
+        var p = split(arr[i], wf);
+        for (var j = 0; j < p.length; j++) if (wf(p[j]) * size * f > w * WIDE) return false;
+      }
+    }
+    return units * size <= h * HIGH;
+  }
+  // Eine Größe für das ganze Lied; lange Zeilen werden nur umgebrochen, wenn das Lied dadurch größer wird.
+  function songSize(w, h, all) {
+    var plain = h * BIGGEST, i;
+    for (i = 0; i < all.length; i++) plain = Math.min(plain, fit(w, h, all[i][0], all[i][1]));
+    for (var s = h * BIGGEST; s > plain * WRAP_GAIN; s *= 0.98) {
+      for (i = 0; i < all.length; i++) if (!fitsWrapped(w, h, all[i][0], all[i][1], s)) break;
+      if (i === all.length) return s;
+    }
+    return plain;
   }
 
   // Baut eine Ebene: Zeilen abwechselnd erste / zweite Sprache, Größe passend zur Wand.
@@ -128,8 +161,9 @@
     var two = a.length > 0 && b.length > 0;
     var rows = Math.max(a.length, b.length);
     // Im ganzen Lied gleich große Schrift: der längste Teil bestimmt sie
-    var size = fit(w, h, a, b);
-    for (var i = 0; i < slides.length; i++) size = Math.min(size, fit(w, h, lines(slides[i][0]), lines(slides[i][1])));
+    var all = [[a, b]];
+    for (var i = 0; i < slides.length; i++) all.push([lines(slides[i][0]), lines(slides[i][1])]);
+    var size = songSize(w, h, all);
 
     el.innerHTML = "";
     for (var r = 0; r < rows; r++) {
@@ -137,7 +171,7 @@
       if (r < a.length) {
         var d1 = document.createElement("div");
         d1.className = "l1";
-        d1.textContent = a[r];
+        d1.textContent = wrap(a[r], size, w * WIDE, width1);
         d1.style.fontSize = size + "px";
         if (two && r >= b.length && !last) d1.style.marginBottom = (size * PAIR_GAP) + "px";
         el.appendChild(d1);
@@ -145,7 +179,7 @@
       if (r < b.length) {
         var d2 = document.createElement("div");
         d2.className = "l2";
-        d2.textContent = b[r];
+        d2.textContent = wrap(b[r], size * RATIO2, w * WIDE, width2);
         d2.style.fontSize = (size * RATIO2) + "px";
         if (two && !last) d2.style.marginBottom = (size * PAIR_GAP) + "px";
         el.appendChild(d2);
@@ -206,68 +240,83 @@
 
   window.lionLevel = 5;
   window.vigLevel = 6; window.vigStr = 10;   // Vignette 0…10 (wie Vignette.java), kommt als "vg"   // Stärke des Glas-Löwen 0…10, kommt als "lg" mit jeder Textnachricht
-  // ---------- Standard-Hintergrund (wie „Wer schaut?“): Farbflecken + Löwe als verzerrtes Glas (wie BackgroundView.java) ----------
+  // ---------- Standard-Hintergrund (wie „Wer schaut?“): Farbflecken + Löwe als klares Glas (wie BackgroundView.java) ----------
+  // 1. Durchgang: weiche Farbflecken in kleiner Auflösung in eine Textur. 2. Durchgang in voller Auflösung: Textur zeigen,
+  // im Löwen gebrochen gelesen, dazu scharfe Form und Lichtkante. Bilder aus tools/make_lion_glass.py.
   (function () {
     var cv = document.getElementById("glass");
     var gl = cv.getContext("webgl") || cv.getContext("experimental-webgl");
     if (!gl) return;   // ohne WebGL bleiben die alten CSS-Farbwolken
     var VS = "attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }";
-    var FS = [
-      "precision mediump float;",
-      "uniform vec2 res; uniform float t; uniform sampler2D map; uniform float haveMap; uniform float lion; uniform float vig;",
-      "uniform vec2 bp[4];",
+    var HEAD = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform vec2 res;\n";
+    var FS1 = HEAD + [
+      "uniform vec2 bp[4]; uniform float asp;",
       "const vec3 B0 = vec3(7.,10.,30.)/255.; const vec3 B1 = vec3(20.,11.,43.)/255.; const vec3 BOT = vec3(5.,7.,20.)/255.;",
       "vec3 col(int i){ if(i==0) return vec3(47.,107.,255.)/255.; if(i==1) return vec3(138.,63.,252.)/255.;",
       "  if(i==2) return vec3(31.,181.,232.)/255.; return vec3(193.,63.,216.)/255.; }",
       "float rad(int i){ if(i==0) return .62; if(i==1) return .56; if(i==2) return .44; return .40; }",
-      "vec3 bg(vec2 q, float asp){ vec3 c = mix(B0,B1,(q.x+q.y*asp*asp)/(1.+asp*asp));",
+      "void main(){ vec2 q = vec2(gl_FragCoord.x/res.x, 1.-gl_FragCoord.y/res.y);",
+      "  vec3 c = mix(B0,B1,(q.x+q.y*asp*asp)/(1.+asp*asp));",
       "  for(int i=0;i<4;i++){ vec2 d = q-bp[i]; d.y*=asp; float a = clamp(1.-length(d)/rad(i),0.,1.)*(112./255.); c = mix(c,col(i),a); }",
-      "  c = mix(c, BOT, clamp((q.y-.55)/.45,0.,1.)*(144./255.));",
-      "  return c; }",
-      "float sm(float x){ x=clamp(x,0.,1.); return x*x*(3.-2.*x); }",
-      "void main(){",
-      "  vec2 q = vec2(gl_FragCoord.x/res.x, 1.-gl_FragCoord.y/res.y); float asp = res.y/res.x;",
-      "  vec3 c = bg(q,asp);",
-      "  vec2 m = vec2((q.x-.5)/asp/.86+.5, (q.y-.5)/.86+.5);",
-      "  if(haveMap>.5 && lion>0. && m.x>0. && m.x<1. && m.y>0. && m.y<1.){",
-      "    vec3 s = texture2D(map,m).rgb;",
-      "    vec2 d = (s.rg*255.-128.)/127.*.40*(lion/5.); d.x*=asp; float k = s.b*min(1.,lion/3.);",
-      "    if(k>.004){",
-      "      vec3 g = vec3(bg(q-d*.72,asp).r, bg(q-d,asp).g, bg(q-d*1.28,asp).b);",
-      "      c = mix(c,g,k); } }",
-      "  if(vig>0.){ float r0 = 1.48-.15*vig; float e = clamp((length((q-.5)*2.)-r0)/.6,0.,1.); c *= 1.-e*e*e*(e*(6.*e-15.)+10.); }",
+      "  gl_FragColor = vec4(mix(c, BOT, clamp((q.y-.55)/.45,0.,1.)*(144./255.)),1.); }"
+    ].join("\n");
+    var FS2 = HEAD + [
+      "uniform sampler2D base, map, mask, light; uniform float have, lion;",
+      "vec3 bg(vec2 q){ return texture2D(base, vec2(q.x,1.-q.y)).rgb; }",
+      "void main(){ vec2 q = vec2(gl_FragCoord.x/res.x, 1.-gl_FragCoord.y/res.y); float asp = res.y/res.x;",
+      "  vec3 c = bg(q);",
+      "  vec2 m = vec2((q.x-.5)/asp,q.y-.5)*(1080./928.)+.5; float f = lion/5.;",
+      "  if(have>.5 && lion>0. && m.x>0. && m.x<1. && m.y>0. && m.y<1.){",
+      "    float k = texture2D(mask,m).r*min(1.,lion/3.);",
+      "    if(k>.002){ vec3 s = texture2D(map,m).rgb; vec2 d = (s.rg*255.-128.)/127.*.90*f; d.x*=asp;",
+      "      vec3 g = vec3(bg(q+d*.86).r, bg(q+d).g, bg(q+d*1.14).b)*(1.+s.b*f);",
+      "      c = mix(c,min(g,1.),k); }",
+      "    vec4 l = texture2D(light,m); c = mix(c,l.rgb,l.a*min(1.,f)); if(f>1.) c = mix(c,l.rgb,l.a*.6*(f-1.)); }",
       "  gl_FragColor = vec4(c,1.); }"
     ].join("\n");
     function sh(type, src) { var o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o);
       return gl.getShaderParameter(o, gl.COMPILE_STATUS) ? o : null; }
-    var vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
-    if (!vs || !fs) return;
-    var pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return;
-    gl.useProgram(pr);
-    var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    function prog(src) {
+      var v = sh(gl.VERTEX_SHADER, VS), f = sh(gl.FRAGMENT_SHADER, src);
+      if (!v || !f) return null;
+      var p = gl.createProgram(); gl.attachShader(p, v); gl.attachShader(p, f); gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+      return gl.getProgramParameter(p, gl.LINK_STATUS) ? p : null;
+    }
+    var p1 = prog(FS1), p2 = prog(FS2);
+    if (!p1 || !p2) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
-    var loc = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    var uRes = gl.getUniformLocation(pr, "res"), uT = gl.getUniformLocation(pr, "t"),
-        uHave = gl.getUniformLocation(pr, "haveMap"), uBp = gl.getUniformLocation(pr, "bp"),
-        uLion = gl.getUniformLocation(pr, "lion"), uVig = gl.getUniformLocation(pr, "vig");
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    function u(p, n) { return gl.getUniformLocation(p, n); }
+    var uRes1 = u(p1, "res"), uAsp = u(p1, "asp"), uBp = u(p1, "bp"), uRes2 = u(p2, "res"), uLion = u(p2, "lion"), uHave = u(p2, "have");
+    function texture(unit) {
+      var t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
+    var SW = 480, SH = 270, small = texture(0), fbo = gl.createFramebuffer();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SW, SH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0);
+    gl.useProgram(p2);
+    gl.uniform1i(u(p2, "base"), 0); gl.uniform1i(u(p2, "map"), 1); gl.uniform1i(u(p2, "mask"), 2); gl.uniform1i(u(p2, "light"), 3);
     gl.uniform1f(uHave, 0);
-    var img = new Image();
-    img.onload = function () {
-      var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.uniform1i(gl.getUniformLocation(pr, "map"), 0);
-      gl.uniform1f(uHave, 1);
-    };
-    img.src = "lion_map.png";
+    var loaded = 0;
+    ["lion_glass.png", "lion_mask.png", "lion_light.png"].forEach(function (name, i) {
+      var img = new Image();
+      img.onload = function () {
+        texture(i + 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        if (++loaded === 3) { gl.useProgram(p2); gl.uniform1f(uHave, 1); }
+      };
+      img.src = name;
+    });
     var PH = [0, 2, 4, 5], SP = [11, 9, 13, 8], bp = new Float32Array(8), last = 0;
-    function size() {   // halbe Auflösung reicht für die weichen Verläufe und schont den Cast-Empfänger
-      var w = Math.max(320, Math.round(window.innerWidth / 2)), h = Math.max(180, Math.round(window.innerHeight / 2));
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); }
+    function size() {
+      var w = Math.max(320, window.innerWidth), h = Math.max(180, window.innerHeight);
+      if (w > 1920) { h = Math.round(h * 1920 / w); w = 1920; }
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     }
     function frame(now) {
       requestAnimationFrame(frame);
@@ -279,7 +328,11 @@
         bp[2 * i] = 0.5 + 0.38 * Math.sin(t / SP[i] * 2 + PH[i]);
         bp[2 * i + 1] = 0.5 + 0.36 * Math.cos(t / (SP[i] + 3) * 2 + PH[i] * 1.7);
       }
-      gl.uniform2f(uRes, cv.width, cv.height); gl.uniform1f(uT, t); gl.uniform2fv(uBp, bp); gl.uniform1f(uLion, window.lionLevel); gl.uniform1f(uVig, 0.);   // Rand macht die Überlagerung #vig über allen Hintergründen
+      gl.useProgram(p1); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, SW, SH);
+      gl.uniform2f(uRes1, SW, SH); gl.uniform1f(uAsp, cv.height / cv.width); gl.uniform2fv(uBp, bp);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.useProgram(p2); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height);
+      gl.uniform2f(uRes2, cv.width, cv.height); gl.uniform1f(uLion, window.lionLevel);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     cv.classList.add("on");
