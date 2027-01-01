@@ -302,16 +302,112 @@
     gl.useProgram(p2);
     gl.uniform1i(u(p2, "base"), 0); gl.uniform1i(u(p2, "map"), 1); gl.uniform1i(u(p2, "mask"), 2); gl.uniform1i(u(p2, "light"), 3);
     gl.uniform1f(uHave, 0);
-    var loaded = 0;
-    ["lion_glass.png", "lion_mask.png", "lion_light.png"].forEach(function (name, i) {
-      var img = new Image();
-      img.onload = function () {
-        texture(i + 1);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-        if (++loaded === 3) { gl.useProgram(p2); gl.uniform1f(uHave, 1); }
-      };
-      img.src = name;
-    });
+    // Logo als Glas. Feld "lo" in jeder Textnachricht: fehlt = Löwe (Huawei-Fassung, Dateien neben dieser Seite),
+    // "" = kein Logo, sonst Kennung der Form (928 × 928 Graustufen), die das Tablet in Stücken schickt ("logo").
+    // Brechung und Licht rechnet die Seite selbst daraus (gleiche Rechnung wie tools/make_lion_glass.py).
+    var logoWish = null, logoCache = {}, LP = 928;
+    function have(on) { gl.useProgram(p2); gl.uniform1f(uHave, on ? 1 : 0); }
+    function glassOf(a, P) {
+      var n = P * P, i, x, y, INF = 1e12, f = new Float64Array(P), d = new Float64Array(P), v = new Int32Array(P), z = new Float64Array(P + 1);
+      function line(g, off, st) {
+        var q, k = 0, s;
+        for (q = 0; q < P; q++) f[q] = g[off + q * st];
+        v[0] = 0; z[0] = -INF; z[1] = INF;
+        for (q = 1; q < P; q++) {
+          do { s = (f[q] - f[v[k]] + q * q - v[k] * v[k]) / (q - v[k]) / 2; } while (s <= z[k] && --k > -1);
+          k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+        }
+        for (q = 0, k = 0; q < P; q++) { while (z[k + 1] < q) k++; d[q] = f[v[k]] + (q - v[k]) * (q - v[k]); }
+        for (q = 0; q < P; q++) g[off + q * st] = d[q];
+      }
+      function blur(src, sigma) {
+        var r = Math.ceil(sigma * 3), w = [], sum = 0, t = new Float32Array(n), o = new Float32Array(n), j, c, e;
+        for (j = -r; j <= r; j++) { w.push(Math.exp(-j * j / 2 / sigma / sigma)); sum += w[j + r]; }
+        for (y = 0; y < P; y++) for (x = 0; x < P; x++) { for (c = 0, j = -r; j <= r; j++) { e = x + j; e = e < 0 ? 0 : e >= P ? P - 1 : e; c += src[y * P + e] * w[j + r]; } t[y * P + x] = c / sum; }
+        for (y = 0; y < P; y++) for (x = 0; x < P; x++) { for (c = 0, j = -r; j <= r; j++) { e = y + j; e = e < 0 ? 0 : e >= P ? P - 1 : e; c += t[e * P + x] * w[j + r]; } o[y * P + x] = c / sum; }
+        return o;
+      }
+      // Abstand zum Rand, innen positiv; halb gedeckte Randpunkte zählen anteilig
+      var out = new Float64Array(n), inn = new Float64Array(n), sd = new Float32Array(n), sh = new Float32Array(n);
+      for (i = 0; i < n; i++) {
+        var m = a[i] / 255, p = .5 - m;
+        out[i] = m >= 1 ? 0 : m <= 0 ? INF : p > 0 ? p * p : 0;
+        inn[i] = m <= 0 ? 0 : m >= 1 ? INF : p < 0 ? p * p : 0;
+      }
+      [out, inn].forEach(function (g) { for (x = 0; x < P; x++) line(g, x, P); for (y = 0; y < P; y++) line(g, y * P, 1); });
+      for (i = 0; i < n; i++) sd[i] = Math.sqrt(inn[i]) - Math.sqrt(out[i]);
+      // Nah am Rand den Abstand aus der weichgezeichneten Deckung nehmen: dort genauer, sonst wirkt die Lichtkante gezackt
+      var bm = new Float32Array(n);
+      for (i = 0; i < n; i++) bm[i] = a[i] / 255;
+      bm = blur(bm, 1.4);
+      for (i = 0; i < n; i++) {
+        var pm = Math.min(.985, Math.max(.015, bm[i])), near = Math.min(1, Math.max(0, 3 - Math.abs(sd[i])));
+        if (near > 0) sd[i] += (Math.log(pm / (1 - pm)) * .79 - sd[i]) * near;
+      }
+      for (y = 10; y < P; y++) for (x = 6; x < P; x++) sh[y * P + x] = a[(y - 10) * P + x - 6] / 255;
+      sh = blur(sh, 12);
+      var sm = blur(sd, 1.3), map = new Uint8Array(n * 4), light = new Uint8Array(n * 4);
+      function c01(q) { return q < 0 ? 0 : q > 1 ? 1 : q; }
+      function bell(q, w) { q /= w; return Math.exp(-q * q); }
+      for (y = 0; y < P; y++) for (x = 0; x < P; x++) {
+        i = y * P + x;
+        var gx = x > 0 && x < P - 1 ? (sm[i + 1] - sm[i - 1]) / 2 : 0, gy = y > 0 && y < P - 1 ? (sm[i + P] - sm[i - P]) / 2 : 0, l = Math.sqrt(gx * gx + gy * gy) + 1e-6;
+        var nx = -gx / l, ny = -gy / l, L = -(nx * .6 + ny * .8), s = sd[i], slope = Math.pow(1 - c01(s / 36), 2.2), k = slope * .75 * c01((s + 14) / 6), mk = a[i] / 255;
+        map[4 * i] = Math.round(128 - nx * k / .9 * 127); map[4 * i + 1] = Math.round(128 - ny * k / .9 * 127);
+        map[4 * i + 2] = Math.round(255 * c01(1.22 * (1 + .264 * Math.max(-.6, L) * slope) - 1)); map[4 * i + 3] = 255;
+        var lp = c01(L), ln = c01(-L), lit = .2 + .8 * Math.pow(lp, 1.4) + .75 * Math.pow(ln, 2.2);
+        var r = c01(bell(s - 1.125, 1.5) * lit * .95 + bell(s - 33.12, 1.65) * ln * ln * .285), g = bell(s - 5.76, 7.2) * .192;
+        var R = (.022 + g * .75) * mk * (1 - r) + .94 * r, G = (.022 + g * .85) * mk * (1 - r) + .96 * r, B = (.022 + g) * mk * (1 - r) + r;
+        var al = Math.max(R, G, B), A = 1 - (1 - al) * (1 - c01(sh[i]) * .42 * (1 - mk)), q = Math.max(A, 1e-4);
+        light[4 * i] = Math.round(255 * c01(R / q)); light[4 * i + 1] = Math.round(255 * c01(G / q)); light[4 * i + 2] = Math.round(255 * c01(B / q)); light[4 * i + 3] = Math.round(255 * A);
+      }
+      return { map: map, light: light };
+    }
+    function useLogo(l) {
+      [l.map, l.mask, l.light].forEach(function (b, i) { texture(i + 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LP, LP, 0, gl.RGBA, gl.UNSIGNED_BYTE, b); });
+      have(true);
+    }
+    // Form: Läufe aus Wert und Länge − 1 (7 Bit je Byte, oberstes Bit = es folgt noch eins). Kein Bild, weil
+    // Safari beim Auslesen von Bildpunkten Rauschen untermischt.
+    window.logoData = function (id, b) {
+      var a = new Uint8Array(LP * LP), px = new Uint8Array(LP * LP * 4), i = 0, p = 0;
+      while (p < b.length && i < a.length) {
+        var v = b[p++], len = 0, shift = 0, c;
+        do { c = b[p++]; len |= (c & 127) << shift; shift += 7; } while (c & 128);
+        for (len++; len > 0 && i < a.length; len--, i++) { a[i] = px[4 * i] = v; px[4 * i + 3] = 255; }
+      }
+      if (i < a.length) return;
+      function done(g) { logoCache = {}; logoCache[id] = { map: g.map, mask: px, light: g.light }; if (logoWish === id) useLogo(logoCache[id]); }
+      // im Hintergrund rechnen, damit Text und Farben weiterlaufen
+      try {
+        var w = new Worker(URL.createObjectURL(new Blob([glassOf.toString() + ";onmessage=function(e){postMessage(glassOf(e.data," + LP + "))}"], { type: "text/javascript" })));
+        w.onmessage = function (e) { w.terminate(); done(e.data); };
+        w.onerror = function () { w.terminate(); done(glassOf(a, LP)); };
+        w.postMessage(a);
+      } catch (e) { done(glassOf(a, LP)); }
+    };
+    window.setLogo = function (id) {
+      id = id === undefined ? "lion" : id;
+      if (id === logoWish) return;
+      logoWish = id;
+      if (logoCache[id]) { useLogo(logoCache[id]); return; }
+      have(false);
+      if (id === "lion") lion();
+      else if (id && location.protocol === "worshipsync:") fetch("logo/" + id).then(function (r) { return r.arrayBuffer(); }).then(function (b) { logoData(id, new Uint8Array(b)); });
+    };
+    function lion() {
+      var loaded = [];
+      ["lion_glass.png", "lion_mask.png", "lion_light.png"].forEach(function (name, i) {
+        var img = new Image();
+        img.onload = function () {
+          loaded[i] = img;
+          if (!loaded[0] || !loaded[1] || !loaded[2] || logoWish !== "lion") return;
+          loaded.forEach(function (m, j) { texture(j + 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m); });
+          have(true);
+        };
+        img.src = name;
+      });
+    }
     var PH = [0, 2, 4, 5], SP = [11, 9, 13, 8], bp = new Float32Array(8), last = 0;
     function size() {
       var w = Math.max(320, window.innerWidth), h = Math.max(180, window.innerHeight);
@@ -407,11 +503,28 @@
     }
   }
 
+  // Form des Logos, wie ein Hintergrund in Stücken
+  var logoParts = null;
+  function handleLogo(data) {
+    if (data.logo === "begin") { logoParts = new Array(data.n); return; }
+    if (data.logo === "part" && logoParts) { logoParts[data.i] = b64ToBytes(data.d); return; }
+    if (data.logo === "end" && logoParts) { 
+      var n = 0, all, at = 0;
+      logoParts.forEach(function (p) { n += p.length; });
+      all = new Uint8Array(n);
+      logoParts.forEach(function (p) { all.set(p, at); at += p.length; });
+      logoParts = null;
+      if (window.logoData) logoData(data.id, all);
+    }
+  }
+
   var slidesKey = "[]";
   function handle(data) {
     if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { return; } }
     if (data && data.bg) { handleBg(data); return; }
+    if (data && data.logo) { handleLogo(data); return; }
     if (!data || data.t1 === undefined) return;
+    if (window.setLogo) setLogo(data.lo);
     if (typeof data.lg === "number") window.lionLevel = Math.max(0, Math.min(10, data.lg));
     if (typeof data.vs === "number" && data.vs !== window.vigStr) { window.vigStr = Math.max(0, Math.min(10, data.vs)); drawVignette(); }
     if (typeof data.vg === "number" && data.vg !== window.vigLevel) { window.vigLevel = Math.max(0, Math.min(10, data.vg)); drawVignette(); }
@@ -428,6 +541,7 @@
 
   // Im normalen Browser (ohne Cast) Vorschau: ?demo
   if (location.search.indexOf("demo") >= 0) {
+    if (window.setLogo) setLogo();
     if (location.search.indexOf("bibel") >= 0) {
       show(PARA + "Johannes 3,16\nAlso hat Gott die Welt geliebt, daß er seinen eingeborenen Sohn gab, auf daß alle, die an ihn glauben, nicht verloren werden, sondern das ewige Leben haben.",
            PARA + "Иоанна 3:16\nИбо так возлюбил Бог мир, что отдал Сына Своего Единородного, дабы всякий верующий в Него, не погиб, но имел жизнь вечную.");
